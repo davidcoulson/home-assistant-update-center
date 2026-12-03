@@ -266,7 +266,13 @@ export class UpdateQueue {
   }
 
   settings(input) {
-    this.state.settings = validateSettings(input);
+    const next = validateSettings(input);
+    const schedule = ({enabled, days, time, timezone}) => JSON.stringify([enabled, [...days].sort(), time, timezone]);
+    // A schedule that was just switched on or moved waits for its next slot instead of catching up on today's.
+    const slot = next.enabled && schedule(next) !== schedule(this.state.settings)
+      && scheduleSlot(new Date(), next, this.inventory.timezone);
+    if (slot) this.state.lastSlot = slot;
+    this.state.settings = next;
     this.save();
   }
 

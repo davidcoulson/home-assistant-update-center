@@ -199,6 +199,19 @@ test('a fresh installation discovers an update during its maintenance window wit
   assert.deepEqual(adapter.actions, []);
 });
 
+test('turning the schedule on does not start a run for a slot that already passed today', async (t) => {
+  const {adapter, queue} = setup(t, [makeItem('app', 'Fixture')]);
+  t.mock.timers.enable({apis: ['Date'], now: new Date('2026-06-06T11:00:00Z')});
+  await queue.tick();
+  queue.settings({...defaults, enabled: true});
+  await queue.tick();
+  assert.equal(queue.state.run, null);
+  assert.deepEqual(adapter.actions, []);
+  t.mock.timers.tick(7 * 24 * 60 * 60_000);
+  await queue.tick();
+  assert.equal(queue.state.run?.source, 'Schedule');
+});
+
 test('the default restarts Core after an app and waits for recovery before the next update', async (t) => {
   const app = makeItem('app', 'App');
   const core = makeItem('core', 'Core');
