@@ -121,6 +121,22 @@ test('opening requests one full check and defers it during an update run', async
   assert.equal(queue.state.run, null);
 });
 
+test('an alert that its notification action rejects falls back to the notification bell', async (t) => {
+  const {adapter, queue} = setup(t, []);
+  t.mock.timers.enable({apis: ['Date'], now: new Date('2026-06-06T11:00:00Z')});
+  queue.settings({...defaults, notifyAction: 'notify.mobile_app_phone'});
+  const routes = [];
+  adapter.notify = async (alert, settings) => {
+    routes.push(settings.notifyAction);
+    if (settings.notifyAction) throw new Error('Service not found');
+  };
+  await queue.alert('Update failed.');
+  t.mock.timers.tick(61_000);
+  await queue.deliver();
+  assert.deepEqual(routes, ['notify.mobile_app_phone', '']);
+  assert.equal(queue.state.alerts[0].delivered, true);
+});
+
 test('priority, backup verification and an OS reboot persist across process instances', async (t) => {
   const os = makeItem('os', 'OS');
   const app = makeItem('app', 'MQTT');

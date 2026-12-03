@@ -387,11 +387,13 @@ export class UpdateQueue {
     const alert = this.state.alerts.find((entry) => !entry.delivered && (!entry.retryAt || entry.retryAt <= Date.now()));
     if (!alert) return;
     try {
-      await this.adapter.notify(alert, this.state.settings);
+      // A route Home Assistant rejected (a removed phone) will not recover on its own, so the retry uses the notification bell.
+      await this.adapter.notify(alert, alert.rejected ? {...this.state.settings, notifyAction: ''} : this.state.settings);
       alert.delivered = true;
     } catch (error) {
       alert.retryAt = Date.now() + 60_000;
       alert.deliveryError = jobError(error);
+      alert.rejected = !error.transient;
     }
     this.save();
   }
