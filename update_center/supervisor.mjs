@@ -227,6 +227,13 @@ export class SupervisorAdapter {
     return true;
   }
 
+  async removeMarketplace() {
+    // Only delete the automation this app created; another automation may hold the same ID.
+    if (await this.marketplaceBridge()) {
+      await this.request('/core/api/' + bridgePath, undefined, {core: true, method: 'DELETE', timeout: 45_000});
+    }
+  }
+
   async list(reviewedIds = []) {
     const requests = {
       Supervisor: this.request('/supervisor/info'),

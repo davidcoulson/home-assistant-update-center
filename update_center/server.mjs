@@ -80,6 +80,11 @@ const actions = {
     await adapter.configureMarketplace();
     await queue.scan();
   },
+  'remove-marketplace': async () => {
+    if (queue.state.run) throw new Conflict('Finish the current run before removing the Marketplace installer.');
+    await adapter.removeMarketplace();
+    await queue.scan();
+  },
   'enable-marketplace-updates': ({selection, confirmed}) => {
     if (confirmed !== true) throw new Conflict('Confirm which Marketplace updates to enable.');
     return queue.enableMarketplaceUpdates(selection);

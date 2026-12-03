@@ -211,6 +211,22 @@ test('native Marketplace calls the automation and observes 2026.11 restart repai
   assert.equal((await adapter.observe(item)).restart, true);
 });
 
+test('removing the Marketplace installer deletes the automation only when this app created it', async () => {
+  const sent = async (installed) => {
+    const adapter = fixture(installed);
+    const request = adapter.request;
+    const calls = [];
+    adapter.request = async (path, data, options) => {
+      if (options?.method) calls.push(`${options.method} ${path}`);
+      return request(path, data);
+    };
+    await adapter.removeMarketplace();
+    return calls;
+  };
+  assert.deepEqual(await sent(true), ['DELETE /core/api/config/automation/config/update_center_marketplace_v1']);
+  assert.deepEqual(await sent(false), []);
+});
+
 test('settings options discover backup mounts, Core-only agents, and single notification destinations', async () => {
   const adapter = fixture();
   adapter.request = async (path) => {

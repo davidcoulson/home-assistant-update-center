@@ -27,6 +27,7 @@ export class DemoAdapter {
 
   async refresh() { return []; }
   async configureMarketplace() {}
+  async removeMarketplace() {}
   async enableMarketplaceUpdate(item) {
     const entry = this.items.get(item.id);
     entry.reason = '';

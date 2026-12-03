@@ -18,7 +18,7 @@
 | Exclude individual items | Enter one update ID per line to leave those items out of the plan. |
 | Offer diagnostic logs | Off by default. Enables a separate, optional diagnostic excerpt for each issue report. |
 
-For community integration updates, first accept the notice under **Settings → Marketplace** in Home Assistant, then use **Enable Marketplace updates** in Update Center. That enables discovery and installation of Marketplace-managed updates; it is separate from installing Update Center through **Apps**.
+For community integration updates, first accept the notice under **Settings → Marketplace** in Home Assistant, then use **Enable Marketplace updates** in Update Center. That enables discovery and installation of Marketplace-managed updates; it is separate from installing Update Center through **Apps**. **Remove installer** in the same place deletes that automation again. Uninstalling Update Center does not delete it, so remove the installer first.
 
 ## When an update pauses
 

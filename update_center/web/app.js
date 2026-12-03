@@ -713,6 +713,7 @@ function render() {
   if (page === 'support') renderSupport();
   renderSettingsButtons();
   $('#configure-marketplace').disabled = pending || view.marketplaceReady || Boolean(view.run);
+  $('#remove-marketplace').disabled = pending || !view.marketplaceReady || Boolean(view.run);
   $('#marketplace-status').textContent = view.marketplaceReady
     ? 'Enabled. Marketplace installs and reverts use the Update Center installer automation.'
     : 'Accept the Marketplace notice in Home Assistant, then enable the installer automation here.';
@@ -775,6 +776,9 @@ function configureMarketplace() {
     'Add installer', () => action('configure-marketplace', {}, 'Marketplace installer configured.'));
 }
 $('#configure-marketplace').addEventListener('click', configureMarketplace);
+$('#remove-marketplace').addEventListener('click', () => confirm('Remove the Marketplace installer?',
+  'This deletes the Update Center Marketplace installer automation from Home Assistant. Marketplace updates cannot be installed until you enable them again.',
+  'Remove installer', () => action('remove-marketplace', {}, 'Marketplace installer removed.')));
 $('#back-to-plan').addEventListener('click', () => showAttention(false));
 $('#review-selected').addEventListener('click', () => {
   const selection = attentionItems().filter((item) =>
