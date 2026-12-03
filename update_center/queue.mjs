@@ -686,13 +686,19 @@ export class UpdateQueue {
         }
         const {settings, lastSlot} = this.state;
         const slot = settings.enabled && scheduleSlot(new Date(), settings, this.inventory.timezone);
-        if (slot && slot !== lastSlot) {
+        const retry = this.scheduleRetry?.slot === slot ? this.scheduleRetry : {slot, since: now, next: 0};
+        if (slot && slot !== lastSlot && now >= retry.next) {
           try {
             await this.start('Schedule', slot);
           } catch (error) {
             if (error.transient) return;
-            this.state.lastSlot = slot;
-            await this.alert(`Scheduled updates could not start. ${jobError(error)}`);
+            // A short outage at the scheduled time (Core restarting) must not cost the whole slot: retry each minute for an hour.
+            if (now - retry.since < 60 * 60_000) {
+              this.scheduleRetry = {...retry, next: now + 60_000};
+            } else {
+              this.state.lastSlot = slot;
+              await this.alert(`Scheduled updates could not start. ${jobError(error)}`);
+            }
           }
         }
       }

@@ -355,3 +355,20 @@ test('schedule uses the configured calendar day and local time through a DST cha
   assert.equal(scheduleSlot(new Date('2026-11-01T09:30:00Z'), settings), '2026-11-01');
   assert.equal(scheduleSlot(new Date('2026-11-02T08:00:00Z'), settings), null);
 });
+
+test('a scheduled run that cannot start during a short outage starts once the outage ends', async (t) => {
+  const {adapter, queue} = setup(t, [makeItem('app', 'Fixture')]);
+  t.mock.timers.enable({apis: ['Date'], now: new Date('2026-06-06T09:00:00Z')});
+  await queue.tick();
+  queue.settings({...defaults, enabled: true});
+  const list = adapter.list;
+  adapter.list = async () => ({...await list(), errors: [{source: 'Core', message: 'Restarting', blocking: true}]});
+  t.mock.timers.tick(65 * 60_000);
+  await queue.tick();
+  assert.equal(queue.state.run, null);
+  assert.deepEqual(adapter.actions, []);
+  adapter.list = list;
+  t.mock.timers.tick(61_000);
+  await queue.tick();
+  assert.equal(queue.state.run?.source, 'Schedule');
+});
