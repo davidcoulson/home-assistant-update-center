@@ -564,6 +564,8 @@ export class UpdateQueue {
     const percent = Math.max(0, Math.min(100, Math.round(progress)));
     if (item.progress === percent) return;
     item.progress = percent;
+    // Progress that still moves means the step is alive, so the step limit starts over.
+    item.deadline = Date.now() + this.timeout;
     this.save();
   }
 

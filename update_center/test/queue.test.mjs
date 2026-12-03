@@ -160,6 +160,27 @@ test('an ambiguous update submission is verified after restart without a duplica
   assert.equal(resumed.state.history[0].outcome, 'done');
 });
 
+test('an install that keeps reporting progress is not stopped by the step limit', async (t) => {
+  const item = makeItem('firmware', 'Bulb');
+  const {adapter, queue} = setup(t, [item]);
+  t.mock.timers.enable({apis: ['Date'], now: new Date('2026-06-06T11:00:00Z')});
+  queue.settings({...defaults, backup: false, restartAfterEach: false});
+  const value = adapter.values.get(item.id);
+  adapter.install = async () => { Object.assign(value, {inProgress: true, progress: 10}); };
+  await queue.start('Run now');
+  await queue.advance();
+  await queue.advance();
+  for (const progress of [40, 80]) {
+    t.mock.timers.tick(20 * 60_000);
+    value.progress = progress;
+    await queue.advance();
+  }
+  assert.equal(queue.state.run.items[0].status, 'working');
+  Object.assign(value, {inProgress: false, version: '2'});
+  await drain(queue);
+  assert.equal(queue.state.history[0].outcome, 'done');
+});
+
 test('a failed backup pauses the plan and never starts an install', async (t) => {
   const app = makeItem('app', 'Broker');
   const core = makeItem('core', 'Core');
