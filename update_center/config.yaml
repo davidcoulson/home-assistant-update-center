@@ -1,9 +1,8 @@
-name: Update Center
-version: "0.2.0-beta.1"
+name: Update Center (fork)
+version: "0.2.0-beta.1-dc1"
 slug: update_center
 description: Schedule, install, and recover Home Assistant updates from one queue.
-url: https://github.com/Zataralee/home-assistant-update-center
-image: ghcr.io/zataralee/home-assistant-update-center
+url: https://github.com/davidcoulson/home-assistant-update-center
 stage: experimental
 homeassistant: "2026.11.0"
 arch:
