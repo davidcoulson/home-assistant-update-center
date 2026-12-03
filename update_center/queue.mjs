@@ -434,8 +434,9 @@ export class UpdateQueue {
       throw new Conflict('The target must be idle and still on the version recorded for this update.');
     }
     await this.adapter.checkRollback(original);
+    // The copied step deadline ran out with the original install and would fail the revert at once.
     const item = {...original, from: original.to, to: original.from, status: 'queued',
-      detail: '', rollback: original.rollback, stage: null};
+      detail: '', rollback: original.rollback, stage: null, deadline: null};
     this.state.run = {id: randomUUID(), source: 'Recovery', operation: 'rollback',
       started: at(), phase: 'running', items: [item], backup: false, location: '',
       suspended: this.state.run};
