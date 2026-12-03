@@ -480,6 +480,14 @@ export class UpdateQueue {
     item.wasRunning = current.running;
     if (item.category === 'os' && run.operation !== 'rollback') item.bootSlot = current.bootSlot;
     if (run.backup && current.pending !== item.to) {
+      const shared = run.sharedBackup;
+      // Revert restores a backup only for Core and apps, so the other items reuse the run's latest Home Assistant backup.
+      if (shared && !['core', 'app'].includes(item.category)
+        && await this.adapter.findBackup(shared.backupSlug, shared.backupName, shared.backupLocation)) {
+        Object.assign(item, shared, {job: null});
+        this.setStage(item, 'backup-submitted');
+        return;
+      }
       item.backupName = `Update Center ${item.name} ${item.from} ${randomUUID().slice(0, 8)}`;
       item.backupLocation = run.location;
       this.setStage(item, 'backup-submitted');
@@ -496,13 +504,18 @@ export class UpdateQueue {
     this.setStage(item, 'install-ready');
   }
 
-  async confirmBackup(item) {
+  async confirmBackup(run, item) {
     if (item.job && !(await this.adapter.jobDone(item.job, (progress) => this.setProgress(item, progress)))) return;
     const backup = await this.adapter.findBackup(item.backupSlug, item.backupName, item.backupLocation);
     if (!backup) return;
     await this.adapter.verifyBackup(item, backup);
     item.backupSlug = backup.slug;
     item.job = null;
+    // Core ends the sharing: restoring a backup from before a Core update would undo that update too.
+    if (item.category !== 'app') {
+      run.sharedBackup = item.category === 'core' ? null
+        : {backupName: item.backupName, backupSlug: item.backupSlug, backupLocation: item.backupLocation};
+    }
     this.setStage(item, 'install-ready');
   }
 
@@ -564,7 +577,7 @@ export class UpdateQueue {
     if (Date.now() > item.deadline) {
       throw new Error(`Timed out during ${item.stage.replaceAll('-', ' ')}. Check the installed version and Supervisor jobs.`);
     }
-    if (item.stage === 'backup-submitted') return this.confirmBackup(item);
+    if (item.stage === 'backup-submitted') return this.confirmBackup(run, item);
     if (item.stage === 'install-ready') return this.submit(run, item);
     if (item.stage === 'install-submitted') return this.confirmInstall(run, item);
     if (item.stage === 'reboot-ready') {
@@ -605,12 +618,12 @@ export class UpdateQueue {
     if (!run) return;
     const working = run.items.find((item) => item.status === 'working');
     if (run.phase !== 'running' && !working) {
-      if (run.phase === 'canceling') this.closeRun(run);
+      if (run.phase === 'canceling') await this.closeRun(run);
       return;
     }
     const item = working || run.items.find((entry) => entry.status === 'queued');
     if (!item) {
-      this.closeRun(run);
+      await this.closeRun(run);
       return;
     }
     try {
@@ -627,10 +640,31 @@ export class UpdateQueue {
     }
   }
 
-  closeRun(run) {
+  // Keeps what Revert can still use (per Core or app: back to its last successful install) and the newest shared backup.
+  async pruneBackups() {
+    const keep = new Set();
+    const settled = new Set();
+    for (const {item, outcome, operation} of this.state.history) {
+      if (!item.backupSlug) continue;
+      const key = ['core', 'app'].includes(item.category) ? item.id : 'shared';
+      if (settled.has(key)) continue;
+      keep.add(item.backupSlug);
+      if (key === 'shared' || (outcome === 'done' && operation === 'install')) settled.add(key);
+    }
+    for (const backup of await this.adapter.listBackups()) {
+      // Only backups this app named are ever removed.
+      if (/^Update Center .+ [0-9a-f]{8}$/.test(backup.name) && !keep.has(backup.slug)) {
+        await this.adapter.deleteBackup(backup.slug);
+      }
+    }
+  }
+
+  async closeRun(run) {
     this.state.run = run.suspended || null;
     this.lastScanTime = 0;
     this.save();
+    // Best effort: anything left over is removed when the next run closes.
+    if (run.backup && !this.state.run) await this.pruneBackups().catch(() => {});
   }
 
   async tick() {

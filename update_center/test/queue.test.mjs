@@ -30,6 +30,8 @@ function setup(t, items) {
     async backup(item) { this.actions.push(['backup', item.id]); return {slug: 'backup-' + item.key}; },
     async findBackup(slug) { return {slug}; },
     async verifyBackup() {},
+    async listBackups() { return []; },
+    async deleteBackup() {},
     async jobDone() { return true; },
     async install(item) {
       this.actions.push(['install', item.id]);
@@ -185,6 +187,38 @@ test('a backup creation failure blocks installs in every supported category', as
       assert.equal(adapter.values.get(item.id).version, item.from);
     });
   }
+});
+
+test('items that Revert cannot restore from a backup share one backup per run', async (t) => {
+  const first = makeItem('firmware', 'Bulb');
+  const second = makeItem('firmware', 'Plug');
+  const {adapter, queue} = setup(t, [first, second]);
+  queue.settings({...defaults, restartAfterEach: false});
+  await queue.start('Run now');
+  await drain(queue);
+  assert.deepEqual(adapter.actions, [['backup', first.id], ['install', first.id], ['install', second.id]]);
+  assert.deepEqual(queue.state.history.map((entry) => entry.outcome), ['done', 'done']);
+});
+
+test('closing a run deletes the Update Center backups that Revert no longer needs', async (t) => {
+  const app = makeItem('app', 'App');
+  const {adapter, queue} = setup(t, [app]);
+  queue.settings({...defaults, restartAfterEach: false});
+  const backups = [{slug: 'manual', name: 'My own backup'}];
+  adapter.backup = async (item, name) => {
+    backups.push({slug: `slug-${backups.length}`, name});
+    return {slug: backups.at(-1).slug};
+  };
+  adapter.listBackups = async () => [...backups];
+  adapter.deleteBackup = async (slug) => { backups.splice(backups.findIndex((backup) => backup.slug === slug), 1); };
+  await queue.start('Run now');
+  await drain(queue);
+  assert.deepEqual(backups.map(({slug}) => slug), ['manual', 'slug-1']);
+  adapter.values.get(app.id).latest = '3';
+  Object.assign(app, {from: '2', to: '3'});
+  await queue.start('Run now');
+  await drain(queue);
+  assert.deepEqual(backups.map(({slug}) => slug), ['manual', 'slug-2']);
 });
 
 test('a fresh installation discovers an update during its maintenance window without installing it', async (t) => {

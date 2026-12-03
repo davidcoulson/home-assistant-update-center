@@ -54,6 +54,9 @@ export class DemoAdapter {
     return this.backups.get(slug) || [...this.backups.values()].find((backup) => backup.name === name);
   }
 
+  async listBackups() { return [...this.backups.values()]; }
+  async deleteBackup(slug) { this.backups.delete(slug); }
+
   async verifyBackup() {}
 
   async install(item) {

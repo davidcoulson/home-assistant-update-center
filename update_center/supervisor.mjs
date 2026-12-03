@@ -47,12 +47,12 @@ export class SupervisorAdapter {
     this.base = base;
   }
 
-  async request(path, body, {core = false, raw = false, timeout = 20_000} = {}) {
+  async request(path, body, {core = false, raw = false, timeout = 20_000, method = body === undefined ? 'GET' : 'POST'} = {}) {
     let response;
     let result;
     try {
       response = await fetch(this.base + path, {
-        method: body === undefined ? 'GET' : 'POST',
+        method,
         headers: {Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json'},
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(timeout),
@@ -445,6 +445,14 @@ export class SupervisorAdapter {
       if (error.status === 404) return null;
       throw error;
     }
+  }
+
+  async listBackups() {
+    return (await this.request('/backups')).backups || [];
+  }
+
+  deleteBackup(slug) {
+    return this.request(`/backups/${enc(slug)}`, undefined, {method: 'DELETE'});
   }
 
   async verifyBackup(item, backup) {
