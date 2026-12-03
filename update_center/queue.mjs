@@ -417,9 +417,11 @@ export class UpdateQueue {
   }
 
   async fail(run, item, error) {
-    run.phase = 'paused';
+    // A cancel requested while this step was failing must still end the run.
+    const canceling = run.phase === 'canceling';
+    if (!canceling) run.phase = 'paused';
     this.finish(run, item, 'failed', jobError(error));
-    await this.alert(`${item.name}: ${item.detail} The remaining queue is paused.`);
+    await this.alert(`${item.name}: ${item.detail} The remaining queue is ${canceling ? 'canceled' : 'paused'}.`);
   }
 
   async rollback(historyId) {

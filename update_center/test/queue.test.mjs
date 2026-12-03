@@ -373,6 +373,17 @@ test('retry waits for a failed target to be idle and still on the planned versio
   assert.equal(queue.state.history[0].outcome, 'done');
 });
 
+test('a cancel requested while a step is failing still ends the run', async (t) => {
+  const {adapter, queue} = setup(t, [makeItem('app', 'App')]);
+  adapter.install = async () => {
+    queue.cancel();
+    throw new Error('Install failed');
+  };
+  await queue.start('Run now');
+  for (let step = 0; step < 6; step++) await queue.advance();
+  assert.equal(queue.state.run, null);
+});
+
 test('a changed release is deferred after backup, before starting an install', async (t) => {
   const app = makeItem('app', 'App');
   const {adapter, queue} = setup(t, [app]);
