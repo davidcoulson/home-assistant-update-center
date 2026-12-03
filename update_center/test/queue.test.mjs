@@ -30,6 +30,8 @@ function setup(t, items) {
     async backup(item) { this.actions.push(['backup', item.id]); return {slug: 'backup-' + item.key}; },
     async findBackup(slug) { return {slug}; },
     async verifyBackup() {},
+    async listBackups() { return []; },
+    async deleteBackup() {},
     async jobDone() { return true; },
     async install(item) {
       this.actions.push(['install', item.id]);
@@ -119,6 +121,22 @@ test('opening requests one full check and defers it during an update run', async
   assert.equal(queue.state.run, null);
 });
 
+test('an alert that its notification action rejects falls back to the notification bell', async (t) => {
+  const {adapter, queue} = setup(t, []);
+  t.mock.timers.enable({apis: ['Date'], now: new Date('2026-06-06T11:00:00Z')});
+  queue.settings({...defaults, notifyAction: 'notify.mobile_app_phone'});
+  const routes = [];
+  adapter.notify = async (alert, settings) => {
+    routes.push(settings.notifyAction);
+    if (settings.notifyAction) throw new Error('Service not found');
+  };
+  await queue.alert('Update failed.');
+  t.mock.timers.tick(61_000);
+  await queue.deliver();
+  assert.deepEqual(routes, ['notify.mobile_app_phone', '']);
+  assert.equal(queue.state.alerts[0].delivered, true);
+});
+
 test('priority, backup verification and an OS reboot persist across process instances', async (t) => {
   const os = makeItem('os', 'OS');
   const app = makeItem('app', 'MQTT');
@@ -158,6 +176,27 @@ test('an ambiguous update submission is verified after restart without a duplica
   assert.equal(resumed.state.history[0].outcome, 'done');
 });
 
+test('an install that keeps reporting progress is not stopped by the step limit', async (t) => {
+  const item = makeItem('firmware', 'Bulb');
+  const {adapter, queue} = setup(t, [item]);
+  t.mock.timers.enable({apis: ['Date'], now: new Date('2026-06-06T11:00:00Z')});
+  queue.settings({...defaults, backup: false, restartAfterEach: false});
+  const value = adapter.values.get(item.id);
+  adapter.install = async () => { Object.assign(value, {inProgress: true, progress: 10}); };
+  await queue.start('Run now');
+  await queue.advance();
+  await queue.advance();
+  for (const progress of [40, 80]) {
+    t.mock.timers.tick(20 * 60_000);
+    value.progress = progress;
+    await queue.advance();
+  }
+  assert.equal(queue.state.run.items[0].status, 'working');
+  Object.assign(value, {inProgress: false, version: '2'});
+  await drain(queue);
+  assert.equal(queue.state.history[0].outcome, 'done');
+});
+
 test('a failed backup pauses the plan and never starts an install', async (t) => {
   const app = makeItem('app', 'Broker');
   const core = makeItem('core', 'Core');
@@ -169,6 +208,21 @@ test('a failed backup pauses the plan and never starts an install', async (t) =>
   assert.deepEqual(queue.state.run.items.map((item) => item.status), ['failed', 'queued']);
   assert.match(queue.state.alerts[0].message, /Backup manifest missing/);
   assert.equal(adapter.actions.some(([type]) => type === 'install'), false);
+});
+
+test('a paused run that blocks a scheduled run says so once', async (t) => {
+  const {adapter, queue} = setup(t, [makeItem('app', 'Fixture')]);
+  t.mock.timers.enable({apis: ['Date'], now: new Date('2026-06-06T09:00:00Z')});
+  await queue.tick();
+  queue.settings({...defaults, enabled: true});
+  adapter.install = async () => { throw new Error('Install failed'); };
+  await queue.start('Run now');
+  await drain(queue);
+  assert.equal(queue.state.run.phase, 'paused');
+  t.mock.timers.tick(65 * 60_000);
+  await queue.tick();
+  await queue.tick();
+  assert.equal(queue.state.alerts.filter(({message}) => message.startsWith('Scheduled updates')).length, 1);
 });
 
 test('a backup creation failure blocks installs in every supported category', async (t) => {
@@ -187,6 +241,38 @@ test('a backup creation failure blocks installs in every supported category', as
   }
 });
 
+test('items that Revert cannot restore from a backup share one backup per run', async (t) => {
+  const first = makeItem('firmware', 'Bulb');
+  const second = makeItem('firmware', 'Plug');
+  const {adapter, queue} = setup(t, [first, second]);
+  queue.settings({...defaults, restartAfterEach: false});
+  await queue.start('Run now');
+  await drain(queue);
+  assert.deepEqual(adapter.actions, [['backup', first.id], ['install', first.id], ['install', second.id]]);
+  assert.deepEqual(queue.state.history.map((entry) => entry.outcome), ['done', 'done']);
+});
+
+test('closing a run deletes the Update Center backups that Revert no longer needs', async (t) => {
+  const app = makeItem('app', 'App');
+  const {adapter, queue} = setup(t, [app]);
+  queue.settings({...defaults, restartAfterEach: false});
+  const backups = [{slug: 'manual', name: 'My own backup'}];
+  adapter.backup = async (item, name) => {
+    backups.push({slug: `slug-${backups.length}`, name});
+    return {slug: backups.at(-1).slug};
+  };
+  adapter.listBackups = async () => [...backups];
+  adapter.deleteBackup = async (slug) => { backups.splice(backups.findIndex((backup) => backup.slug === slug), 1); };
+  await queue.start('Run now');
+  await drain(queue);
+  assert.deepEqual(backups.map(({slug}) => slug), ['manual', 'slug-1']);
+  adapter.values.get(app.id).latest = '3';
+  Object.assign(app, {from: '2', to: '3'});
+  await queue.start('Run now');
+  await drain(queue);
+  assert.deepEqual(backups.map(({slug}) => slug), ['manual', 'slug-2']);
+});
+
 test('a fresh installation discovers an update during its maintenance window without installing it', async (t) => {
   const {adapter, queue} = setup(t, [makeItem('app', 'Fixture')]);
   t.mock.timers.enable({apis: ['Date'], now: new Date('2026-06-06T11:00:00Z')});
@@ -197,6 +283,19 @@ test('a fresh installation discovers an update during its maintenance window wit
   assert.equal(queue.state.settings.shareDiagnostics, false);
   assert.equal(queue.state.run, null);
   assert.deepEqual(adapter.actions, []);
+});
+
+test('turning the schedule on does not start a run for a slot that already passed today', async (t) => {
+  const {adapter, queue} = setup(t, [makeItem('app', 'Fixture')]);
+  t.mock.timers.enable({apis: ['Date'], now: new Date('2026-06-06T11:00:00Z')});
+  await queue.tick();
+  queue.settings({...defaults, enabled: true});
+  await queue.tick();
+  assert.equal(queue.state.run, null);
+  assert.deepEqual(adapter.actions, []);
+  t.mock.timers.tick(7 * 24 * 60 * 60_000);
+  await queue.tick();
+  assert.equal(queue.state.run?.source, 'Schedule');
 });
 
 test('the default restarts Core after an app and waits for recovery before the next update', async (t) => {
@@ -259,6 +358,20 @@ test('a successful rollback holds the release from the next plan', async (t) => 
   assert.equal(await queue.start('Schedule'), 0);
 });
 
+test('an update older than the step limit can still be reverted', async (t) => {
+  const app = makeItem('app', 'App');
+  const {adapter, queue} = setup(t, [app]);
+  t.mock.timers.enable({apis: ['Date'], now: new Date('2026-06-06T11:00:00Z')});
+  await queue.start('Run now');
+  await drain(queue);
+  t.mock.timers.tick(60 * 60_000);
+  await queue.rollback(queue.state.history[0].id);
+  await drain(queue);
+  assert.equal(adapter.values.get(app.id).version, '1');
+  assert.equal(queue.state.history[0].operation, 'rollback');
+  assert.equal(queue.state.history[0].outcome, 'done');
+});
+
 test('retry waits for a failed target to be idle and still on the planned version', async (t) => {
   const app = makeItem('app', 'App');
   const {adapter, queue} = setup(t, [app]);
@@ -274,6 +387,17 @@ test('retry waits for a failed target to be idle and still on the planned versio
   await queue.retry(app.id);
   await drain(queue);
   assert.equal(queue.state.history[0].outcome, 'done');
+});
+
+test('a cancel requested while a step is failing still ends the run', async (t) => {
+  const {adapter, queue} = setup(t, [makeItem('app', 'App')]);
+  adapter.install = async () => {
+    queue.cancel();
+    throw new Error('Install failed');
+  };
+  await queue.start('Run now');
+  for (let step = 0; step < 6; step++) await queue.advance();
+  assert.equal(queue.state.run, null);
 });
 
 test('a changed release is deferred after backup, before starting an install', async (t) => {
@@ -293,4 +417,21 @@ test('schedule uses the configured calendar day and local time through a DST cha
   assert.equal(scheduleSlot(new Date('2026-11-01T08:30:00Z'), settings), '2026-11-01');
   assert.equal(scheduleSlot(new Date('2026-11-01T09:30:00Z'), settings), '2026-11-01');
   assert.equal(scheduleSlot(new Date('2026-11-02T08:00:00Z'), settings), null);
+});
+
+test('a scheduled run that cannot start during a short outage starts once the outage ends', async (t) => {
+  const {adapter, queue} = setup(t, [makeItem('app', 'Fixture')]);
+  t.mock.timers.enable({apis: ['Date'], now: new Date('2026-06-06T09:00:00Z')});
+  await queue.tick();
+  queue.settings({...defaults, enabled: true});
+  const list = adapter.list;
+  adapter.list = async () => ({...await list(), errors: [{source: 'Core', message: 'Restarting', blocking: true}]});
+  t.mock.timers.tick(65 * 60_000);
+  await queue.tick();
+  assert.equal(queue.state.run, null);
+  assert.deepEqual(adapter.actions, []);
+  adapter.list = list;
+  t.mock.timers.tick(61_000);
+  await queue.tick();
+  assert.equal(queue.state.run?.source, 'Schedule');
 });
