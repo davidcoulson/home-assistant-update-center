@@ -57,6 +57,25 @@ test('discovery merges Supervisor and Core without duplicates and exposes manual
   assert.equal(adapter.calls.at(-1)[1].triggers[0].event_type, 'update_center_marketplace_install');
 });
 
+test('an OS release skipped in Home Assistant is held back', async () => {
+  const adapter = fixture();
+  const entity = 'update.home_assistant_operating_system_update';
+  const request = adapter.request;
+  adapter.request = async (path, ...args) => {
+    if (path === '/os/info') return {version: '18.2', version_latest: '18.3', update_available: true};
+    const result = await request(path, ...args);
+    return path === '/core/api/states' ? [...result, {entity_id: entity, state: 'off',
+      attributes: {title: 'Home Assistant Operating System', installed_version: '18.2', latest_version: '18.3', skipped_version: '18.3'}}] : result;
+  };
+  const ws = adapter.ws;
+  adapter.ws = async (type, options) => {
+    const result = await ws(type, options);
+    return type === 'config/entity_registry/list' ? [...result, {entity_id: entity, platform: 'hassio'}] : result;
+  };
+  const os = (await adapter.list()).items.find((item) => item.key === 'os');
+  assert.equal(os.reason, 'Skipped in Home Assistant');
+});
+
 test('Marketplace catalog updates stay visible when their update entities cannot run', async () => {
   const adapter = fixture();
   const request = adapter.request;

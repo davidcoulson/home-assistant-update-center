@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 const plugins = {audio: 'Audio', cli: 'Command line', dns: 'DNS', multicast: 'Multicast', observer: 'Observer'};
 const types = {core: 'Home Assistant Core', os: 'Home Assistant OS', supervisor: 'Supervisor'};
+// Home Assistant titles its own update entities differently from the labels shown here.
+const entityTitles = {core: 'Home Assistant Core', os: 'Home Assistant Operating System', supervisor: 'Home Assistant Supervisor'};
 const bridgeId = 'update_center_marketplace_v1';
 const bridgeAlias = 'Update Center Marketplace installer';
 const bridgePath = 'config/automation/config/' + bridgeId;
@@ -261,7 +263,7 @@ export class SupervisorAdapter {
     for (const [category, source] of Object.entries({supervisor: 'Supervisor', core: 'Core', os: 'OS'})) {
       const data = sources[source];
       if (!data || !(data.update_available || data.version_pending)) continue;
-      const skippedUpdate = skipped.get(types[category]);
+      const skippedUpdate = skipped.get(entityTitles[category]);
       const reason = category === 'supervisor' && data.auto_update ? 'Managed by Supervisor'
         : skippedUpdate && skippedUpdate.attributes.skipped_version === (data.version_pending || data.version_latest)
           ? 'Skipped in Home Assistant' : '';
