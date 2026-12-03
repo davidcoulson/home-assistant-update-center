@@ -672,8 +672,16 @@ export class UpdateQueue {
   async tick() {
     if (this.locked) return;
     await this.exclusive(async () => {
-      if (this.state.run) await this.advance();
-      else {
+      if (this.state.run) {
+        await this.advance();
+        const {settings, lastSlot, run} = this.state;
+        const slot = run?.phase === 'paused' && settings.enabled && scheduleSlot(new Date(), settings, this.inventory.timezone);
+        if (slot && slot !== lastSlot && slot !== this.blockedSlot) {
+          // A paused run blocks the schedule; say so once per missed slot instead of skipping it silently.
+          this.blockedSlot = slot;
+          await this.alert('Scheduled updates cannot start while the current run is paused. Retry or skip the failed update in Update Center.');
+        }
+      } else {
         const now = Date.now();
         for (const [id, review] of this.marketplaceReviews) {
           if (review.expiresAt <= now) this.marketplaceReviews.delete(id);

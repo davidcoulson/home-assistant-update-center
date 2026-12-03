@@ -194,6 +194,21 @@ test('a failed backup pauses the plan and never starts an install', async (t) =>
   assert.equal(adapter.actions.some(([type]) => type === 'install'), false);
 });
 
+test('a paused run that blocks a scheduled run says so once', async (t) => {
+  const {adapter, queue} = setup(t, [makeItem('app', 'Fixture')]);
+  t.mock.timers.enable({apis: ['Date'], now: new Date('2026-06-06T09:00:00Z')});
+  await queue.tick();
+  queue.settings({...defaults, enabled: true});
+  adapter.install = async () => { throw new Error('Install failed'); };
+  await queue.start('Run now');
+  await drain(queue);
+  assert.equal(queue.state.run.phase, 'paused');
+  t.mock.timers.tick(65 * 60_000);
+  await queue.tick();
+  await queue.tick();
+  assert.equal(queue.state.alerts.filter(({message}) => message.startsWith('Scheduled updates')).length, 1);
+});
+
 test('a backup creation failure blocks installs in every supported category', async (t) => {
   for (const category of Object.keys(categories)) {
     await t.test(category, async (t) => {
