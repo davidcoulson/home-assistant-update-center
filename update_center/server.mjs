@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,7 @@ const demo = process.argv.includes('--demo');
 const port = Number(process.env.PORT || 8099);
 const data = demo ? mkdtempSync(join(tmpdir(), 'ha-update-center-'))
   : process.env.UPDATE_CENTER_DATA || '/data';
-const adapter = demo ? new DemoAdapter() : new SupervisorAdapter(process.env.SUPERVISOR_TOKEN);
+export const adapter = demo ? new DemoAdapter() : new SupervisorAdapter(process.env.SUPERVISOR_TOKEN);
 const queue = new UpdateQueue(adapter, join(data, 'update-center.json'));
 const root = fileURLToPath(new URL('./web/', import.meta.url));
 const {version} = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
@@ -95,7 +95,7 @@ const actions = {
   'test-alert': () => queue.alert('Update Center notification test.'),
 };
 
-const server = createServer(async (req, res) => {
+export async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
@@ -135,17 +135,21 @@ const server = createServer(async (req, res) => {
   } catch (error) {
     send(res, error instanceof Conflict ? 409 : error.transient ? 503 : 500, {error: error.message});
   }
-});
+}
 
 const tick = () => queue.tick().catch((error) => process.stderr.write(`Update Center: ${error.message}\n`));
-server.listen(port, demo ? '127.0.0.1' : '0.0.0.0', () => {
-  process.stdout.write(`Update Center listening on port ${port}${demo ? ' (demo)' : ''}.\n`);
-  tick();
-});
-const timer = setInterval(tick, demo ? 450 : 4000);
-const stop = () => {
-  clearInterval(timer);
-  server.close();
-};
-process.on('SIGINT', stop);
-process.on('SIGTERM', stop);
+// Tests import the handler; only running this file opens the port and starts the timer.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const server = createServer(handler);
+  server.listen(port, demo ? '127.0.0.1' : '0.0.0.0', () => {
+    process.stdout.write(`Update Center listening on port ${port}${demo ? ' (demo)' : ''}.\n`);
+    tick();
+  });
+  const timer = setInterval(tick, demo ? 450 : 4000);
+  const stop = () => {
+    clearInterval(timer);
+    server.close();
+  };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+}
